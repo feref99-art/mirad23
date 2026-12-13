@@ -1,0 +1,1764 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>عقار ماب | المنصة التفاعلية للأراضي والعقارات</title>
+
+    <!-- خطوط عربية واضحة وعصرية -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Tajawal:wght@400;500;700&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <!-- Leaflet.js -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+    <!-- Turf.js لحساب المساحات والأطوال الجغرافية -->
+    <script src="https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js"></script>
+
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Cairo', 'Tajawal', 'sans-serif'],
+                    },
+                    colors: {
+                        canvas: '#090d16',
+                        panel: '#101726',
+                        surface: '#162033',
+                        gold: {
+                            300: '#fcd34d',
+                            400: '#fbbf24',
+                            500: '#f59e0b',
+                            600: '#d97706',
+                        }
+                    }
+                }
+            }
+        };
+    </script>
+
+    <style>
+        /* تصميم مسطح أنيق بدون ظلال مبالغ فيها */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #090d16;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #27354f;
+            border-radius: 6px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #f59e0b;
+        }
+
+        .leaflet-container {
+            background-color: #0b111e;
+            font-family: 'Cairo', 'Tajawal', sans-serif !important;
+        }
+
+        .leaflet-popup-content-wrapper {
+            background-color: #101726;
+            color: #f8fafc;
+            border: 1px solid rgba(245, 158, 11, 0.45);
+            border-radius: 10px;
+            box-shadow: none;
+            direction: rtl;
+            text-align: right;
+        }
+        .leaflet-popup-tip {
+            background-color: #101726;
+            border: 1px solid rgba(245, 158, 11, 0.45);
+            box-shadow: none;
+        }
+        .leaflet-popup-content {
+            margin: 12px 14px;
+            line-height: 1.65;
+        }
+
+        .plot-price-label {
+            background: rgba(16, 23, 38, 0.92);
+            border: 1px solid rgba(245, 158, 11, 0.7);
+            color: #fbbf24;
+            font-family: 'Cairo', sans-serif;
+            font-weight: 700;
+            font-size: 11px;
+            padding: 2px 7px;
+            border-radius: 6px;
+            white-space: nowrap;
+        }
+        .plot-price-label::before {
+            display: none;
+        }
+
+        .vertex-node {
+            width: 14px;
+            height: 14px;
+            border-radius: 9999px;
+            background-color: #f59e0b;
+            border: 2px solid #ffffff;
+            cursor: move;
+        }
+
+        /* إخفاء عناصر غرفة التحكم في وضع شاشة البث النظيفة */
+        body.stream-mode #control-sidebar,
+        body.stream-mode #mobile-sidebar-btn,
+        body.stream-mode #map-tools-bar,
+        body.stream-mode #draw-instruction-bar,
+        body.stream-mode #measure-instruction-bar,
+        body.stream-mode #toast-stack,
+        body.stream-mode #inline-stream-bar {
+            display: none !important;
+        }
+    </style>
+</head>
+<body class="bg-canvas text-slate-100 h-screen w-screen overflow-hidden flex flex-col md:flex-row select-none">
+
+    <!-- حاوية الإشعارات -->
+    <div id="toast-stack" class="fixed top-4 left-1/2 -translate-x-1/2 z-[9999] flex flex-col gap-2 w-11/12 max-w-md pointer-events-none"></div>
+
+    <!-- زر فتح الشريط الجانبي على الشاشات الصغيرة -->
+    <button id="mobile-sidebar-btn" type="button" onclick="toggleSidebar(true)"
+        class="md:hidden fixed top-3.5 right-3.5 z-[1002] bg-panel text-gold-400 border border-gold-500/40 px-3.5 py-2.5 rounded-lg text-xs font-bold flex items-center gap-2">
+        <i class="fas fa-bars"></i>
+        <span>غرفة التحكم</span>
+    </button>
+
+    <!-- غرفة التحكم الجانبية -->
+    <aside id="control-sidebar"
+        class="fixed md:relative inset-y-0 right-0 z-[1003] w-full sm:w-[420px] bg-panel border-l border-slate-800 flex flex-col h-full transition-transform duration-200 translate-x-0 md:translate-x-0">
+
+        <!-- العنوان وأزرار نافذة البث -->
+        <div class="p-3.5 bg-canvas border-b border-slate-800 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-lg bg-gold-500/15 border border-gold-500/40 text-gold-400 flex items-center justify-center shrink-0">
+                    <i class="fas fa-vector-square"></i>
+                </div>
+                <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                        <h1 class="font-extrabold text-sm text-white truncate">عقار ماب</h1>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-gold-500/15 text-gold-400 border border-gold-500/30">تحكم</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 truncate">إدارة الأراضي وبث التنقلات</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-1.5 shrink-0">
+                <button type="button" onclick="openStreamWindow()" title="فتح نافذة البث النظيفة لبرنامج OBS"
+                    class="bg-gold-500 hover:bg-gold-400 text-canvas font-extrabold text-[11px] px-2.5 py-2 rounded-lg flex items-center gap-1.5 transition cursor-pointer">
+                    <i class="fas fa-tv"></i>
+                    <span>نافذة البث</span>
+                </button>
+                <button type="button" onclick="toggleInlineStreamFallback()" title="معاينة البث داخل نفس النافذة إذا حُجبت النوافذ المنبثقة"
+                    class="bg-surface hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] px-2.5 py-2 rounded-lg transition cursor-pointer">
+                    <i class="fas fa-columns"></i>
+                </button>
+                <button type="button" onclick="toggleSidebar(false)" class="md:hidden text-slate-400 hover:text-white p-2 rounded-lg">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- شريط مزامنة الحركة والكاميرا -->
+        <div class="px-3.5 py-2 bg-surface/70 border-b border-slate-800 flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+                <span id="sync-indicator" class="w-2 h-2 rounded-full bg-gold-400 inline-block"></span>
+                <span class="text-[11px] font-bold text-slate-300">مزامنة التنقلات والبطاقات:</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+                <button id="btn-sync-toggle" type="button" onclick="toggleCameraSync()"
+                    class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gold-500/20 text-gold-300 border border-gold-500/40 flex items-center gap-1.5 transition cursor-pointer">
+                    <i class="fas fa-video"></i>
+                    <span id="sync-toggle-text">مفعّلة</span>
+                </button>
+                <button type="button" onclick="syncCurrentCameraNow()" title="إرسال موقع الخريطة والتكبير الحالي إلى شاشة البث"
+                    class="px-2 py-1 rounded-lg text-[11px] font-bold bg-panel hover:bg-slate-800 text-gold-400 border border-slate-700 transition cursor-pointer">
+                    <i class="fas fa-sync-alt"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- ملخص الإحصائيات -->
+        <div class="grid grid-cols-3 gap-2 p-3 bg-canvas/70 border-b border-slate-800 text-center">
+            <div class="bg-surface border border-slate-800 rounded-lg p-2">
+                <span class="text-[10px] text-slate-400 block">عدد القطع</span>
+                <span id="summary-count" class="text-sm font-extrabold text-white">0</span>
+            </div>
+            <div class="bg-surface border border-slate-800 rounded-lg p-2">
+                <span class="text-[10px] text-slate-400 block">إجمالي المساحة</span>
+                <span id="summary-area" class="text-sm font-extrabold text-gold-400">0 م²</span>
+            </div>
+            <div class="bg-surface border border-slate-800 rounded-lg p-2">
+                <span class="text-[10px] text-slate-400 block">متوسط سعر المتر</span>
+                <span id="summary-avg-sqm" class="text-sm font-extrabold text-slate-100">$0</span>
+            </div>
+        </div>
+
+        <!-- البحث الجغرافي السريع -->
+        <div class="p-3 border-b border-slate-800 bg-panel">
+            <div class="relative">
+                <input id="place-search-input" type="text" placeholder="ابحث عن منطقة أو حي (مثال: السيدية، المنصور، بغداد)..."
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();searchPlace();}"
+                    class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg py-2 pr-3 pl-9 text-xs text-white placeholder-slate-500 focus:outline-none">
+                <button type="button" onclick="searchPlace()" title="بحث"
+                    class="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-gold-400 p-1 cursor-pointer">
+                    <i class="fas fa-search text-xs"></i>
+                </button>
+            </div>
+            <div id="place-search-results" class="hidden mt-2 max-h-36 overflow-y-auto bg-canvas border border-slate-700 rounded-lg divide-y divide-slate-800 text-xs"></div>
+        </div>
+
+        <!-- تبويبات القائمة والنموذج -->
+        <div class="grid grid-cols-2 bg-canvas border-b border-slate-800 text-xs font-bold">
+            <button id="tab-btn-list" type="button" onclick="switchTab('list')"
+                class="py-3 text-gold-400 border-b-2 border-gold-500 bg-panel flex items-center justify-center gap-1.5 cursor-pointer">
+                <i class="fas fa-th-list"></i>
+                <span>سجل الأراضي</span>
+            </button>
+            <button id="tab-btn-form" type="button" onclick="switchTab('form')"
+                class="py-3 text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer">
+                <i class="fas fa-plus-circle"></i>
+                <span id="form-tab-title">إضافة / رسم أرض</span>
+            </button>
+        </div>
+
+        <!-- محتوى التبويبات -->
+        <div class="flex-1 overflow-y-auto p-3.5">
+
+            <!-- تبويب السجل والفلترة -->
+            <div id="tab-panel-list" class="space-y-3">
+                <div class="bg-surface/80 border border-slate-800 rounded-lg p-2.5 space-y-2">
+                    <input id="filter-text" type="text" oninput="renderPlotList()" placeholder="تصفية بالاسم أو الملاحظات..."
+                        class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none">
+                    <div class="grid grid-cols-2 gap-2">
+                        <select id="filter-type" onchange="renderPlotList()"
+                            class="bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none">
+                            <option value="all">كل الأنواع</option>
+                            <option value="residential">سكني</option>
+                            <option value="commercial">تجاري</option>
+                            <option value="agricultural">زراعي</option>
+                            <option value="industrial">صناعي</option>
+                            <option value="investment">استثماري</option>
+                        </select>
+                        <select id="filter-status" onchange="renderPlotList()"
+                            class="bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-2 py-1.5 text-xs text-slate-200 focus:outline-none">
+                            <option value="all">كل الحالات</option>
+                            <option value="for_sale">للبيع</option>
+                            <option value="for_rent">للإيجار</option>
+                            <option value="reserved">محجوز</option>
+                            <option value="sold">مباع</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div id="plots-list" class="space-y-2.5"></div>
+            </div>
+
+            <!-- تبويب إضافة وتعديل قطعة أرض ورسم حدودها -->
+            <div id="tab-panel-form" class="hidden space-y-3.5">
+
+                <!-- صندوق الرسم وحساب المساحة -->
+                <div class="bg-surface border border-gold-500/35 rounded-lg p-3 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-extrabold text-gold-400 flex items-center gap-1.5">
+                            <i class="fas fa-draw-polygon"></i> رسم حدود الأرض وحساب المساحة
+                        </span>
+                        <span id="vertex-count-badge" class="text-[10px] font-bold bg-canvas text-slate-300 border border-slate-700 px-2 py-0.5 rounded">0 نقاط</span>
+                    </div>
+                    <p class="text-[11px] text-slate-300 leading-relaxed">
+                        انقر على الخريطة لتحديد زوايا الأرض، ويمكنك سحب النقاط الذهبية لتعديل الشكل وحساب المساحة تلقائياً.
+                    </p>
+                    <div class="flex gap-2">
+                        <button id="btn-draw-toggle" type="button" onclick="togglePolygonDrawing()"
+                            class="flex-1 bg-gold-500 hover:bg-gold-400 text-canvas font-extrabold text-xs py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer">
+                            <i class="fas fa-pen"></i>
+                            <span id="btn-draw-label">بدء الرسم</span>
+                        </button>
+                        <button type="button" onclick="clearDraftPolygon()" title="مسح الحدود المرسومة"
+                            class="bg-canvas hover:bg-slate-800 text-slate-300 border border-slate-700 text-xs py-2 px-3 rounded-lg transition cursor-pointer">
+                            <i class="fas fa-eraser"></i>
+                        </button>
+                    </div>
+
+                    <!-- وحدات المساحة المحسوبة -->
+                    <div id="area-conversions" class="hidden grid grid-cols-2 gap-1.5 pt-2 border-t border-slate-700/70 text-[11px]">
+                        <div class="bg-canvas p-2 rounded border border-slate-800">
+                            <span class="text-slate-400 block text-[10px]">دونم عراقي (2500 م²)</span>
+                            <span id="conv-donum" class="font-bold text-gold-400">0.000</span>
+                        </div>
+                        <div class="bg-canvas p-2 rounded border border-slate-800">
+                            <span class="text-slate-400 block text-[10px]">المحيط الكلي</span>
+                            <span id="conv-perimeter" class="font-bold text-slate-200">0 م</span>
+                        </div>
+                        <div class="bg-canvas p-2 rounded border border-slate-800">
+                            <span class="text-slate-400 block text-[10px]">هكتار (10,000 م²)</span>
+                            <span id="conv-hectare" class="font-bold text-slate-200">0.0000</span>
+                        </div>
+                        <div class="bg-canvas p-2 rounded border border-slate-800">
+                            <span class="text-slate-400 block text-[10px]">فدان (4200 م²)</span>
+                            <span id="conv-feddan" class="font-bold text-slate-200">0.000</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- نموذج بيانات القطعة -->
+                <form id="plot-form" onsubmit="handleSavePlot(event)" class="space-y-3">
+                    <input id="plot-edit-id" type="hidden">
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-300 mb-1">اسم القطعة / رقمها والمنطقة <span class="text-gold-400">*</span></label>
+                        <input id="plot-title" type="text" required placeholder="مثال: قطعة 214/9 - السيدية شارع التجاري"
+                            class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-3 py-2 text-xs text-white focus:outline-none">
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-300 mb-1">النوع</label>
+                            <select id="plot-type" class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none">
+                                <option value="residential">سكني</option>
+                                <option value="commercial">تجاري</option>
+                                <option value="agricultural">زراعي</option>
+                                <option value="industrial">صناعي</option>
+                                <option value="investment">استثماري</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-slate-300 mb-1">الحالة</label>
+                            <select id="plot-status" class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none">
+                                <option value="for_sale">للبيع</option>
+                                <option value="for_rent">للإيجار</option>
+                                <option value="reserved">محجوز</option>
+                                <option value="sold">مباع</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="bg-surface/70 border border-slate-800 rounded-lg p-2.5 space-y-2.5">
+                        <div>
+                            <label class="block text-xs font-bold text-slate-300 mb-1">المساحة (متر مربع م²) <span class="text-gold-400">*</span></label>
+                            <input id="plot-area" type="number" step="any" min="1" required oninput="syncPricing('area')" placeholder="تُحسب تلقائياً أو تُدخل يدوياً"
+                                class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-3 py-2 text-xs font-bold text-gold-400 focus:outline-none">
+                        </div>
+                        <div class="grid grid-cols-2 gap-2">
+                            <div>
+                                <label class="block text-xs font-bold text-slate-300 mb-1">سعر المتر ($)</label>
+                                <input id="plot-price-sqm" type="number" step="any" min="0" oninput="syncPricing('sqm')" placeholder="مثال: 1200"
+                                    class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-3 py-2 text-xs text-white focus:outline-none">
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold text-slate-300 mb-1">السعر الإجمالي ($)</label>
+                                <input id="plot-total-price" type="number" step="any" min="0" oninput="syncPricing('total')" placeholder="يُحسب تلقائياً"
+                                    class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-3 py-2 text-xs font-bold text-gold-300 focus:outline-none">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- الوسوم العقارية -->
+                    <div>
+                        <label class="block text-xs font-bold text-slate-300 mb-1.5">وسوم ومميزات القطعة</label>
+                        <div id="plot-tags-group" class="flex flex-wrap gap-1.5">
+                            <label class="cursor-pointer">
+                                <input type="checkbox" value="طابو صرف" class="peer hidden">
+                                <span class="inline-block px-2.5 py-1 rounded-lg text-[11px] bg-canvas border border-slate-700 text-slate-400 peer-checked:bg-gold-500/20 peer-checked:border-gold-500 peer-checked:text-gold-400 transition">طابو صرف</span>
+                            </label>
+                            <label class="cursor-pointer">
+                                <input type="checkbox" value="ركن" class="peer hidden">
+                                <span class="inline-block px-2.5 py-1 rounded-lg text-[11px] bg-canvas border border-slate-700 text-slate-400 peer-checked:bg-gold-500/20 peer-checked:border-gold-500 peer-checked:text-gold-400 transition">ركن</span>
+                            </label>
+                            <label class="cursor-pointer">
+                                <input type="checkbox" value="شارع رئيسي" class="peer hidden">
+                                <span class="inline-block px-2.5 py-1 rounded-lg text-[11px] bg-canvas border border-slate-700 text-slate-400 peer-checked:bg-gold-500/20 peer-checked:border-gold-500 peer-checked:text-gold-400 transition">شارع رئيسي</span>
+                            </label>
+                            <label class="cursor-pointer">
+                                <input type="checkbox" value="واجهة عريضة" class="peer hidden">
+                                <span class="inline-block px-2.5 py-1 rounded-lg text-[11px] bg-canvas border border-slate-700 text-slate-400 peer-checked:bg-gold-500/20 peer-checked:border-gold-500 peer-checked:text-gold-400 transition">واجهة عريضة</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-300 mb-1">رقم واتساب للتواصل</label>
+                        <input id="plot-whatsapp" type="tel" dir="ltr" placeholder="9647700000000"
+                            class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-3 py-2 text-xs text-white text-right font-mono focus:outline-none">
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-300 mb-1">ملاحظات (الواجهة، العمق، الخدمات)</label>
+                        <textarea id="plot-notes" rows="2" placeholder="مثال: الواجهة 18م، العمق 25م، شارع مبلط وخدمات كاملة..."
+                            class="w-full bg-canvas border border-slate-700 focus:border-gold-500 rounded-lg px-3 py-2 text-xs text-white focus:outline-none"></textarea>
+                    </div>
+
+                    <div class="flex gap-2 pt-1">
+                        <button type="submit"
+                            class="flex-1 bg-gold-500 hover:bg-gold-400 text-canvas font-extrabold text-xs py-2.5 px-4 rounded-lg flex items-center justify-center gap-1.5 transition cursor-pointer">
+                            <i class="fas fa-check"></i>
+                            <span id="form-submit-label">حفظ القطعة</span>
+                        </button>
+                        <button type="button" onclick="resetFormState(); switchTab('list');"
+                            class="bg-surface hover:bg-slate-700 text-slate-300 border border-slate-700 text-xs font-bold py-2.5 px-3 rounded-lg transition cursor-pointer">
+                            إلغاء
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- تذييل التصدير والاستيراد -->
+        <div class="p-3 bg-canvas border-t border-slate-800 flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-1.5">
+                <button type="button" onclick="exportPlotsJSON()"
+                    class="bg-surface hover:bg-slate-700 text-slate-200 border border-slate-700 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 transition cursor-pointer">
+                    <i class="fas fa-download text-gold-400"></i>
+                    <span>تصدير JSON</span>
+                </button>
+                <label class="bg-surface hover:bg-slate-700 text-slate-200 border border-slate-700 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition">
+                    <i class="fas fa-upload text-gold-400"></i>
+                    <span>استيراد</span>
+                    <input type="file" accept=".json,application/json" onchange="importPlotsJSON(event)" class="hidden">
+                </label>
+            </div>
+            <button type="button" onclick="restoreDefaultPlots()" class="text-[11px] text-slate-400 hover:text-gold-400 underline cursor-pointer">
+                استعادة الافتراضي
+            </button>
+        </div>
+    </aside>
+
+    <!-- منطقة الخريطة الرئيسية + معاينة البث المدمجة البديلة -->
+    <main class="flex-1 relative h-full w-full flex flex-col lg:flex-row overflow-hidden">
+        <div id="map-viewport" class="relative flex-1 h-full w-full">
+            <div id="map" class="w-full h-full"></div>
+
+            <!-- شاشة احتياطية مسطحة في حال عدم توفر الإنترنت أو حظر طبقات الخريطة -->
+            <canvas id="map-fallback-canvas" class="hidden absolute inset-0 w-full h-full pointer-events-none z-[400]"></canvas>
+
+            <!-- أدوات الخريطة العائمة -->
+            <div id="map-tools-bar" class="absolute top-4 left-4 z-[1001] flex flex-col gap-2">
+                <button type="button" onclick="startNewPlotDrawing()" title="رسم حدود قطعة أرض جديدة"
+                    class="w-10 h-10 rounded-lg bg-gold-500 hover:bg-gold-400 text-canvas border border-gold-300/40 flex items-center justify-center text-sm font-bold transition cursor-pointer">
+                    <i class="fas fa-draw-polygon"></i>
+                </button>
+
+                <button type="button" onclick="locateCurrentPosition()" title="تحديد موقعي الحالي"
+                    class="w-10 h-10 rounded-lg bg-panel hover:bg-surface text-slate-200 border border-slate-700 flex items-center justify-center text-sm transition cursor-pointer">
+                    <i class="fas fa-crosshairs text-gold-400"></i>
+                </button>
+
+                <button id="btn-measure-tool" type="button" onclick="toggleDistanceMeasurement()" title="قياس طول الواجهة أو العمق بالمتر"
+                    class="w-10 h-10 rounded-lg bg-panel hover:bg-surface text-slate-200 border border-slate-700 flex items-center justify-center text-sm transition cursor-pointer">
+                    <i class="fas fa-ruler"></i>
+                </button>
+
+                <!-- مبدل طبقات الخريطة -->
+                <div class="relative group">
+                    <button type="button" title="تغيير طبقة الخريطة"
+                        class="w-10 h-10 rounded-lg bg-panel hover:bg-surface text-gold-400 border border-slate-700 flex items-center justify-center text-sm transition cursor-pointer">
+                        <i class="fas fa-layer-group"></i>
+                    </button>
+                    <div class="hidden group-hover:flex flex-col gap-1 absolute left-0 top-11 bg-panel border border-slate-700 rounded-lg p-1.5 w-40 z-[1005]">
+                        <button id="layer-btn-satellite" type="button" onclick="changeBasemap('satellite')"
+                            class="layer-choice px-2.5 py-1.5 rounded text-right text-xs font-bold bg-gold-500/20 text-gold-400 cursor-pointer">
+                            قمر صناعي
+                        </button>
+                        <button id="layer-btn-streets" type="button" onclick="changeBasemap('streets')"
+                            class="layer-choice px-2.5 py-1.5 rounded text-right text-xs text-slate-300 hover:bg-surface cursor-pointer">
+                            شوارع (Street)
+                        </button>
+                        <button id="layer-btn-dark" type="button" onclick="changeBasemap('dark')"
+                            class="layer-choice px-2.5 py-1.5 rounded text-right text-xs text-slate-300 hover:bg-surface cursor-pointer">
+                            داكن (Dark)
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- شريط إرشادات الرسم -->
+            <div id="draw-instruction-bar" class="hidden absolute top-4 left-1/2 -translate-x-1/2 z-[1001] bg-panel border border-gold-500 rounded-lg px-4 py-2.5 flex items-center gap-3 w-11/12 max-w-md">
+                <i class="fas fa-draw-polygon text-gold-400"></i>
+                <div class="flex-1 text-xs">
+                    <span class="font-extrabold text-gold-400 block">وضع رسم حدود الأرض نشط</span>
+                    <span class="text-slate-300 text-[11px]">انقر لتحديد الزوايا أو اسحب النقاط الذهبية للتعديل.</span>
+                </div>
+                <button type="button" onclick="finishPolygonDrawing()"
+                    class="bg-gold-500 hover:bg-gold-400 text-canvas font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                    اعتماد الرسم
+                </button>
+            </div>
+
+            <!-- شريط قياس الواجهة والعمق -->
+            <div id="measure-instruction-bar" class="hidden absolute bottom-6 left-1/2 -translate-x-1/2 z-[1001] bg-panel border border-gold-500/50 rounded-lg px-4 py-2.5 flex items-center gap-3 w-11/12 max-w-md">
+                <i class="fas fa-ruler-horizontal text-gold-400"></i>
+                <div class="flex-1 text-xs">
+                    <span class="text-slate-400 text-[10px] block">قياس طول الواجهة / العمق</span>
+                    <span id="measure-result-text" class="font-bold text-white">انقر على نقطتين على الخريطة لحساب المسافة</span>
+                </div>
+                <button type="button" onclick="resetMeasurement()" title="إعادة القياس" class="p-1.5 text-slate-400 hover:text-gold-400 bg-surface rounded cursor-pointer">
+                    <i class="fas fa-redo text-xs"></i>
+                </button>
+                <button type="button" onclick="toggleDistanceMeasurement()" title="إغلاق" class="p-1.5 text-slate-400 hover:text-red-400 bg-surface rounded cursor-pointer">
+                    <i class="fas fa-times text-xs"></i>
+                </button>
+            </div>
+
+            <!-- إحداثيات المؤشر -->
+            <div id="coord-readout" dir="ltr"
+                class="hidden sm:flex items-center gap-1.5 absolute bottom-3 right-3 z-[1000] bg-canvas/90 border border-slate-800 rounded px-2.5 py-1 text-[11px] font-mono text-slate-400">
+                <i class="fas fa-map-pin text-gold-400 text-[10px]"></i>
+                <span id="coord-text">33.2850, 44.3150</span>
+            </div>
+        </div>
+
+        <!-- لوحة معاينة البث المدمجة الاحتياطية (في حال حظر النوافذ المنبثقة) -->
+        <section id="inline-stream-bar" class="hidden lg:w-[340px] h-64 lg:h-full bg-panel border-t lg:border-t-0 lg:border-r border-gold-500/30 flex flex-col">
+            <div class="px-3 py-2 bg-canvas border-b border-slate-800 flex items-center justify-between text-xs">
+                <span class="font-bold text-gold-400 flex items-center gap-1.5">
+                    <i class="fas fa-broadcast-tower"></i>
+                    <span>معاينة شاشة البث النظيفة</span>
+                </span>
+                <button type="button" onclick="toggleInlineStreamFallback()" class="text-slate-400 hover:text-white cursor-pointer">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <iframe id="inline-stream-frame" title="معاينة البث" class="w-full flex-1 bg-canvas border-0"></iframe>
+        </section>
+    </main>
+
+    <script>
+        // =========================================================================
+        // ثوابت التطبيق وحالة النظام
+        // =========================================================================
+        const STORAGE_PLOTS_KEY = 'aqar_map_plots_data_v2';
+        const SYNC_CHANNEL_NAME = 'aqar_map_broadcast_channel_v2';
+        const DEFAULT_CENTER = [33.2855, 44.3145]; // السيدية - بغداد
+        const DEFAULT_ZOOM = 15;
+
+        const isStreamView = new URLSearchParams(window.location.search).get('mode') === 'stream';
+
+        const PLOT_TYPES = {
+            residential:  { label: 'سكني',      color: '#10b981', badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+            commercial:   { label: 'تجاري',     color: '#f59e0b', badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+            agricultural: { label: 'زراعي',     color: '#84cc16', badge: 'bg-lime-500/15 text-lime-300 border-lime-500/30' },
+            industrial:   { label: 'صناعي',     color: '#38bdf8', badge: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+            investment:   { label: 'استثماري',  color: '#e879f9', badge: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30' }
+        };
+
+        const PLOT_STATUSES = {
+            for_sale: { label: 'للبيع',   style: 'bg-gold-500/15 text-gold-300 border-gold-500/40' },
+            for_rent: { label: 'للإيجار', style: 'bg-sky-500/15 text-sky-300 border-sky-500/40' },
+            reserved: { label: 'محجوز',   style: 'bg-amber-500/15 text-amber-300 border-amber-500/40' },
+            sold:     { label: 'مباع',     style: 'bg-rose-500/15 text-rose-300 border-rose-500/40' }
+        };
+
+        const SEED_PLOTS = [
+            {
+                id: 'plot_saydiya_1',
+                title: 'قطعة 19/4 - السيدية (قرب شارع المصافي)',
+                type: 'commercial',
+                status: 'for_sale',
+                area: 500,
+                pricePerSqm: 1650,
+                totalPrice: 825000,
+                tags: ['طابو صرف', 'ركن', 'شارع رئيسي'],
+                whatsapp: '9647700000001',
+                notes: 'واجهة 20م، عمق 25م، موقع تجاري نشط ومناسب لمجمع خدمات.',
+                coordinates: [
+                    [33.2866, 44.3130],
+                    [33.2866, 44.31322],
+                    [33.28638, 44.31322],
+                    [33.28638, 44.3130]
+                ]
+            },
+            {
+                id: 'plot_saydiya_2',
+                title: 'قطعة 73/11 - حي السيدية السكني',
+                type: 'residential',
+                status: 'for_sale',
+                area: 300,
+                pricePerSqm: 950,
+                totalPrice: 285000,
+                tags: ['طابو صرف', 'واجهة عريضة'],
+                whatsapp: '9647800000002',
+                notes: 'واجهة 12م، عمق 25م، فرع مبلط وهادئ قريب من الخدمات.',
+                coordinates: [
+                    [33.2838, 44.3156],
+                    [33.2838, 44.31575],
+                    [33.28362, 44.31575],
+                    [33.28362, 44.3156]
+                ]
+            },
+            {
+                id: 'plot_saydiya_3',
+                title: 'قطعة زراعية / استثمارية - جنوب بغداد',
+                type: 'agricultural',
+                status: 'for_sale',
+                area: 5000,
+                pricePerSqm: 140,
+                totalPrice: 700000,
+                tags: ['شارع رئيسي', 'واجهة عريضة'],
+                whatsapp: '9647710000003',
+                notes: 'مساحة 2 دونم عراقي (5000 م²)، تصلح لمشروع زراعي أو مخازن.',
+                coordinates: [
+                    [33.2795, 44.3110],
+                    [33.2795, 44.3120],
+                    [33.27905, 44.3120],
+                    [33.27905, 44.3110]
+                ]
+            }
+        ];
+
+        let mapInstance = null;
+        let currentTileLayer = null;
+        let activeBasemap = 'satellite';
+        let plotsLayerGroup = null;
+        let gpsMarker = null;
+        let plotsData = [];
+        let syncChannel = null;
+        let cameraSyncEnabled = true;
+        let applyingRemoteMotion = false;
+
+        // حالة رسم المضلع
+        let drawingEnabled = false;
+        let draftVertices = [];
+        let draftVertexMarkers = [];
+        let draftShapeLayer = null;
+
+        // حالة قياس الطول
+        let measuringEnabled = false;
+        let measureCoords = [];
+        let measurePointLayers = [];
+        let measureLineLayer = null;
+
+        // =========================================================================
+        // تهيئة التطبيق والخريطة مع ضمان عدم بقائها فارغة
+        // =========================================================================
+        window.addEventListener('DOMContentLoaded', () => {
+            if (isStreamView) {
+                document.body.classList.add('stream-mode');
+                document.title = 'عقار ماب | شاشة البث النظيفة';
+            }
+
+            setupMap();
+            setupSync();
+            loadPlotsFromStorage();
+
+            if (!isStreamView && window.innerWidth < 768) {
+                toggleSidebar(false);
+            }
+        });
+
+        function setupMap() {
+            if (typeof L === 'undefined') {
+                renderFallbackCanvas();
+                return;
+            }
+
+            try {
+                mapInstance = L.map('map', {
+                    center: DEFAULT_CENTER,
+                    zoom: DEFAULT_ZOOM,
+                    zoomControl: !isStreamView
+                });
+
+                if (!isStreamView) {
+                    L.control.zoom({ position: 'bottomleft' }).addTo(mapInstance);
+                }
+
+                plotsLayerGroup = L.layerGroup().addTo(mapInstance);
+                applyTileLayer(activeBasemap);
+
+                mapInstance.on('mousemove', (e) => {
+                    const el = document.getElementById('coord-text');
+                    if (el) {
+                        el.textContent = `${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+                    }
+                    if (document.getElementById('map-fallback-canvas') && !document.getElementById('map-fallback-canvas').classList.contains('hidden')) {
+                        renderFallbackCanvas();
+                    }
+                });
+
+                mapInstance.on('click', (e) => {
+                    if (isStreamView) return;
+                    if (measuringEnabled) {
+                        addMeasurePoint(e.latlng);
+                        return;
+                    }
+                    if (drawingEnabled) {
+                        addDraftVertex(e.latlng.lat, e.latlng.lng);
+                    }
+                });
+
+                mapInstance.on('moveend', () => {
+                    renderFallbackCanvas();
+                    if (isStreamView || !cameraSyncEnabled || applyingRemoteMotion) return;
+                    const center = mapInstance.getCenter();
+                    broadcastEvent({
+                        type: 'CAMERA_SYNC',
+                        lat: center.lat,
+                        lng: center.lng,
+                        zoom: mapInstance.getZoom()
+                    });
+                });
+
+                setTimeout(() => {
+                    if (mapInstance) mapInstance.invalidateSize();
+                    renderFallbackCanvas();
+                }, 250);
+            } catch (err) {
+                console.error('Map initialization fallback:', err);
+                renderFallbackCanvas();
+            }
+        }
+
+        function getTileDefinition(key) {
+            const definitions = {
+                satellite: {
+                    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+                    options: { maxZoom: 20 }
+                },
+                streets: {
+                    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    options: { maxZoom: 19 }
+                },
+                dark: {
+                    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+                    options: { maxZoom: 20 }
+                }
+            };
+            return definitions[key] || definitions.satellite;
+        }
+
+        function applyTileLayer(key) {
+            if (!mapInstance) return;
+            activeBasemap = key;
+            if (currentTileLayer) {
+                mapInstance.removeLayer(currentTileLayer);
+            }
+            const def = getTileDefinition(key);
+            currentTileLayer = L.tileLayer(def.url, def.options);
+
+            let loadedTiles = 0;
+            currentTileLayer.on('tileload', () => {
+                loadedTiles += 1;
+                hideFallbackCanvas();
+            });
+            currentTileLayer.on('tileerror', () => {
+                if (loadedTiles === 0) {
+                    showFallbackCanvas();
+                }
+            });
+
+            currentTileLayer.addTo(mapInstance);
+
+            // فحص احتياطي سريع إذا تعذر تحميل البلاطات خلال ثانيتين
+            setTimeout(() => {
+                if (loadedTiles === 0) {
+                    showFallbackCanvas();
+                }
+            }, 2200);
+
+            if (!isStreamView) {
+                document.querySelectorAll('.layer-choice').forEach((btn) => {
+                    btn.className = 'layer-choice px-2.5 py-1.5 rounded text-right text-xs text-slate-300 hover:bg-surface cursor-pointer';
+                });
+                const activeBtn = document.getElementById(`layer-btn-${key}`);
+                if (activeBtn) {
+                    activeBtn.className = 'layer-choice px-2.5 py-1.5 rounded text-right text-xs font-bold bg-gold-500/20 text-gold-400 cursor-pointer';
+                }
+            }
+        }
+
+        function changeBasemap(key) {
+            applyTileLayer(key);
+            if (!isStreamView && cameraSyncEnabled) {
+                broadcastEvent({ type: 'LAYER_SYNC', layer: key });
+            }
+        }
+
+        function showFallbackCanvas() {
+            const canvas = document.getElementById('map-fallback-canvas');
+            if (!canvas) return;
+            canvas.classList.remove('hidden');
+            renderFallbackCanvas();
+        }
+
+        function hideFallbackCanvas() {
+            const canvas = document.getElementById('map-fallback-canvas');
+            if (!canvas) return;
+            canvas.classList.add('hidden');
+        }
+
+        function renderFallbackCanvas() {
+            const canvas = document.getElementById('map-fallback-canvas');
+            if (!canvas || canvas.classList.contains('hidden')) return;
+
+            const rect = canvas.getBoundingClientRect();
+            canvas.width = Math.max(1, Math.floor(rect.width));
+            canvas.height = Math.max(1, Math.floor(rect.height));
+
+            const ctx = canvas.getContext('2d');
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#0b1220';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // شبكة إحداثيات مسطحة واضحة
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+            ctx.lineWidth = 1;
+            const step = 48;
+            for (let x = 0; x < canvas.width; x += step) {
+                ctx.beginPath();
+                ctx.moveTo(x, 0);
+                ctx.lineTo(x, canvas.height);
+                ctx.stroke();
+            }
+            for (let y = 0; y < canvas.height; y += step) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(canvas.width, y);
+                ctx.stroke();
+            }
+
+            if (!mapInstance) return;
+
+            // رسم حدود القطع على الكانفاس البديل إذا كانت الخريطة بلا اتصال
+            plotsData.forEach((plot) => {
+                if (!plot.coordinates || plot.coordinates.length < 3) return;
+                const typeCfg = PLOT_TYPES[plot.type] || PLOT_TYPES.residential;
+                const pts = plot.coordinates.map(([lat, lng]) => mapInstance.latLngToContainerPoint([lat, lng]));
+
+                ctx.beginPath();
+                pts.forEach((pt, idx) => {
+                    if (idx === 0) ctx.moveTo(pt.x, pt.y);
+                    else ctx.lineTo(pt.x, pt.y);
+                });
+                ctx.closePath();
+                ctx.fillStyle = `${typeCfg.color}33`;
+                ctx.fill();
+                ctx.lineWidth = 2.5;
+                ctx.strokeStyle = typeCfg.color;
+                ctx.stroke();
+
+                const center = pts.reduce((acc, p) => ({ x: acc.x + p.x / pts.length, y: acc.y + p.y / pts.length }), { x: 0, y: 0 });
+                ctx.fillStyle = '#fbbf24';
+                ctx.font = 'bold 12px Cairo, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.fillText(plot.title, center.x, center.y);
+            });
+        }
+
+        // =========================================================================
+        // نظام النافذتين المتزامنتين (غرفة التحكم + شاشة البث النظيفة)
+        // =========================================================================
+        function setupSync() {
+            try {
+                if ('BroadcastChannel' in window) {
+                    syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+                    syncChannel.onmessage = (event) => handleIncomingSync(event.data);
+                }
+            } catch (err) {
+                console.warn('BroadcastChannel unavailable:', err);
+            }
+
+            window.addEventListener('storage', (event) => {
+                if (event.key === STORAGE_PLOTS_KEY) {
+                    loadPlotsFromStorage(true);
+                }
+            });
+        }
+
+        function broadcastEvent(payload) {
+            try {
+                if (syncChannel) {
+                    syncChannel.postMessage(payload);
+                }
+            } catch (err) {
+                console.warn('Broadcast error:', err);
+            }
+            const iframe = document.getElementById('inline-stream-frame');
+            if (iframe && iframe.contentWindow) {
+                try {
+                    iframe.contentWindow.postMessage(payload, '*');
+                } catch (_) {}
+            }
+        }
+
+        window.addEventListener('message', (event) => {
+            handleIncomingSync(event.data);
+        });
+
+        function handleIncomingSync(msg) {
+            if (!msg || !msg.type) return;
+
+            if (msg.type === 'PLOTS_UPDATED') {
+                loadPlotsFromStorage(true);
+                return;
+            }
+
+            if (msg.type === 'LAYER_SYNC' && msg.layer) {
+                applyTileLayer(msg.layer);
+                return;
+            }
+
+            if (isStreamView && mapInstance) {
+                if (msg.type === 'CAMERA_SYNC') {
+                    applyingRemoteMotion = true;
+                    mapInstance.flyTo([msg.lat, msg.lng], msg.zoom, { duration: 0.85, animate: true });
+                    setTimeout(() => { applyingRemoteMotion = false; }, 900);
+                } else if (msg.type === 'FOCUS_PLOT' && msg.plotId) {
+                    focusPlotOnMap(msg.plotId, true);
+                }
+            }
+        }
+
+        function openStreamWindow() {
+            const baseUrl = window.location.href.split('?')[0];
+            const streamUrl = `${baseUrl}?mode=stream`;
+            const win = window.open(streamUrl, 'AqarMapCleanStream', 'width=1280,height=720,menubar=no,toolbar=no,location=no,status=no');
+            if (!win || win.closed || typeof win.closed === 'undefined') {
+                toggleInlineStreamFallback(true);
+                notifyUser('تم حجب النافذة المنبثقة من المتصفح؛ تم فتح معاينة البث النظيفة بجانب الخريطة.', 'info');
+            } else {
+                notifyUser('تم فتح نافذة البث النظيفة لالتقاطها في برنامج OBS.', 'success');
+            }
+        }
+
+        function toggleInlineStreamFallback(forceOpen = null) {
+            const section = document.getElementById('inline-stream-bar');
+            const frame = document.getElementById('inline-stream-frame');
+            if (!section || !frame) return;
+
+            const shouldShow = forceOpen !== null ? forceOpen : section.classList.contains('hidden');
+            if (shouldShow) {
+                const baseUrl = window.location.href.split('?')[0];
+                if (!frame.src || !frame.src.includes('mode=stream')) {
+                    frame.src = `${baseUrl}?mode=stream`;
+                }
+                section.classList.remove('hidden');
+            } else {
+                section.classList.add('hidden');
+            }
+            if (mapInstance) {
+                setTimeout(() => mapInstance.invalidateSize(), 150);
+            }
+        }
+
+        function toggleCameraSync() {
+            cameraSyncEnabled = !cameraSyncEnabled;
+            const btn = document.getElementById('btn-sync-toggle');
+            const label = document.getElementById('sync-toggle-text');
+            const dot = document.getElementById('sync-indicator');
+
+            if (cameraSyncEnabled) {
+                btn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-gold-500/20 text-gold-300 border border-gold-500/40 flex items-center gap-1.5 transition cursor-pointer';
+                label.textContent = 'مفعّلة';
+                dot.className = 'w-2 h-2 rounded-full bg-gold-400 inline-block';
+                syncCurrentCameraNow();
+            } else {
+                btn.className = 'px-2.5 py-1 rounded-lg text-[11px] font-bold bg-panel text-slate-400 border border-slate-700 flex items-center gap-1.5 transition cursor-pointer';
+                label.textContent = 'متوقفة';
+                dot.className = 'w-2 h-2 rounded-full bg-slate-600 inline-block';
+                notifyUser('تم إيقاف مزامنة التنقلات مؤقتاً؛ يمكنك العمل في الخفاء.', 'info');
+            }
+        }
+
+        function syncCurrentCameraNow() {
+            if (!mapInstance) return;
+            const center = mapInstance.getCenter();
+            broadcastEvent({
+                type: 'CAMERA_SYNC',
+                lat: center.lat,
+                lng: center.lng,
+                zoom: mapInstance.getZoom()
+            });
+            notifyUser('تم إرسال موقع الخريطة الحالي إلى شاشة البث.', 'success');
+        }
+
+        // =========================================================================
+        // رسم حدود الأراضي وحساب المساحات والأطوال
+        // =========================================================================
+        function startNewPlotDrawing() {
+            if (isStreamView) return;
+            resetFormState();
+            switchTab('form');
+            if (window.innerWidth < 768) toggleSidebar(false);
+            if (!drawingEnabled) {
+                togglePolygonDrawing();
+            }
+        }
+
+        function togglePolygonDrawing() {
+            if (isStreamView) return;
+            drawingEnabled = !drawingEnabled;
+            const label = document.getElementById('btn-draw-label');
+            const bar = document.getElementById('draw-instruction-bar');
+
+            if (drawingEnabled) {
+                if (measuringEnabled) toggleDistanceMeasurement();
+                label.textContent = 'إنهاء الرسم';
+                bar.classList.remove('hidden');
+                if (mapInstance) mapInstance.getContainer().style.cursor = 'crosshair';
+                notifyUser('انقر على زوايا الأرض على الخريطة لتحديد الحدود.', 'info');
+            } else {
+                finishPolygonDrawing();
+            }
+        }
+
+        function finishPolygonDrawing() {
+            drawingEnabled = false;
+            const label = document.getElementById('btn-draw-label');
+            const bar = document.getElementById('draw-instruction-bar');
+            if (label) label.textContent = 'بدء الرسم';
+            if (bar) bar.classList.add('hidden');
+            if (mapInstance) mapInstance.getContainer().style.cursor = '';
+
+            if (draftVertices.length >= 3) {
+                switchTab('form');
+                if (window.innerWidth < 768) toggleSidebar(true);
+            }
+        }
+
+        function addDraftVertex(lat, lng) {
+            draftVertices.push([lat, lng]);
+            rebuildDraftLayer();
+        }
+
+        function rebuildDraftLayer() {
+            if (!mapInstance) return;
+
+            draftVertexMarkers.forEach((m) => mapInstance.removeLayer(m));
+            draftVertexMarkers = [];
+            if (draftShapeLayer) {
+                mapInstance.removeLayer(draftShapeLayer);
+                draftShapeLayer = null;
+            }
+
+            const badge = document.getElementById('vertex-count-badge');
+            if (badge) badge.textContent = `${draftVertices.length} نقاط`;
+
+            draftVertices.forEach((pt, index) => {
+                const icon = L.divIcon({
+                    className: 'draft-vertex-icon',
+                    html: '<div class="vertex-node" title="اسحب لتعديل الزاوية"></div>',
+                    iconSize: [14, 14],
+                    iconAnchor: [7, 7]
+                });
+                const marker = L.marker(pt, { icon, draggable: true }).addTo(mapInstance);
+                marker.on('drag', (ev) => {
+                    const pos = ev.target.getLatLng();
+                    draftVertices[index] = [pos.lat, pos.lng];
+                    recalculateDraftMetrics();
+                });
+                draftVertexMarkers.push(marker);
+            });
+
+            recalculateDraftMetrics();
+        }
+
+        function recalculateDraftMetrics() {
+            if (!mapInstance) return;
+            if (draftShapeLayer) {
+                mapInstance.removeLayer(draftShapeLayer);
+                draftShapeLayer = null;
+            }
+
+            const convBox = document.getElementById('area-conversions');
+
+            if (draftVertices.length === 2) {
+                draftShapeLayer = L.polyline(draftVertices, {
+                    color: '#fbbf24',
+                    weight: 3,
+                    dashArray: '6, 6'
+                }).addTo(mapInstance);
+                if (convBox) convBox.classList.add('hidden');
+                return;
+            }
+
+            if (draftVertices.length >= 3) {
+                draftShapeLayer = L.polygon(draftVertices, {
+                    color: '#f59e0b',
+                    fillColor: '#fbbf24',
+                    fillOpacity: 0.28,
+                    weight: 3
+                }).addTo(mapInstance);
+
+                let areaSqm = 0;
+                let perimeterMeters = 0;
+
+                if (typeof turf !== 'undefined') {
+                    const ring = draftVertices.map(([lat, lng]) => [lng, lat]);
+                    ring.push(ring[0]);
+                    const poly = turf.polygon([ring]);
+                    areaSqm = turf.area(poly);
+                    perimeterMeters = turf.length(turf.lineString(ring), { units: 'kilometers' }) * 1000;
+                }
+
+                const areaInput = document.getElementById('plot-area');
+                if (areaInput) {
+                    areaInput.value = (Math.round(areaSqm * 10) / 10) || '';
+                }
+
+                if (convBox) {
+                    convBox.classList.remove('hidden');
+                    document.getElementById('conv-donum').textContent = `${(areaSqm / 2500).toFixed(3)} دونم`;
+                    document.getElementById('conv-hectare').textContent = `${(areaSqm / 10000).toFixed(4)} هكتار`;
+                    document.getElementById('conv-feddan').textContent = `${(areaSqm / 4200).toFixed(3)} فدان`;
+                    document.getElementById('conv-perimeter').textContent = `${Math.round(perimeterMeters).toLocaleString()} م`;
+                }
+
+                syncPricing('area');
+            } else if (convBox) {
+                convBox.classList.add('hidden');
+            }
+        }
+
+        function clearDraftPolygon() {
+            draftVertices = [];
+            if (mapInstance) {
+                draftVertexMarkers.forEach((m) => mapInstance.removeLayer(m));
+                if (draftShapeLayer) mapInstance.removeLayer(draftShapeLayer);
+            }
+            draftVertexMarkers = [];
+            draftShapeLayer = null;
+
+            const badge = document.getElementById('vertex-count-badge');
+            const convBox = document.getElementById('area-conversions');
+            if (badge) badge.textContent = '0 نقاط';
+            if (convBox) convBox.classList.add('hidden');
+        }
+
+        // =========================================================================
+        // قياس المسافة (طول الواجهة والعمق بالمتر)
+        // =========================================================================
+        function toggleDistanceMeasurement() {
+            if (isStreamView) return;
+            measuringEnabled = !measuringEnabled;
+            const btn = document.getElementById('btn-measure-tool');
+            const bar = document.getElementById('measure-instruction-bar');
+
+            if (measuringEnabled) {
+                if (drawingEnabled) togglePolygonDrawing();
+                btn.classList.add('bg-gold-500/20', 'border-gold-500');
+                bar.classList.remove('hidden');
+                if (mapInstance) mapInstance.getContainer().style.cursor = 'crosshair';
+                resetMeasurement();
+            } else {
+                btn.classList.remove('bg-gold-500/20', 'border-gold-500');
+                bar.classList.add('hidden');
+                if (mapInstance) mapInstance.getContainer().style.cursor = '';
+                resetMeasurement();
+            }
+        }
+
+        function addMeasurePoint(latlng) {
+            if (!mapInstance) return;
+            if (measureCoords.length >= 2) resetMeasurement();
+
+            measureCoords.push(latlng);
+            const dot = L.circleMarker(latlng, {
+                radius: 6,
+                color: '#fbbf24',
+                fillColor: '#090d16',
+                fillOpacity: 1,
+                weight: 3
+            }).addTo(mapInstance);
+            measurePointLayers.push(dot);
+
+            const output = document.getElementById('measure-result-text');
+            if (measureCoords.length === 1) {
+                output.textContent = 'انقر على النقطة الثانية لتحديد طول الضلع';
+            } else if (measureCoords.length === 2) {
+                measureLineLayer = L.polyline(measureCoords, {
+                    color: '#fbbf24',
+                    weight: 3,
+                    dashArray: '5, 5'
+                }).addTo(mapInstance);
+
+                const meters = measureCoords[0].distanceTo(measureCoords[1]);
+                const formatted = meters >= 1000
+                    ? `${(meters / 1000).toFixed(2)} كم (${Math.round(meters).toLocaleString()} م)`
+                    : `${meters.toFixed(1)} متر`;
+                output.innerHTML = `القياس: <span class="text-gold-400 font-extrabold">${formatted}</span>`;
+            }
+        }
+
+        function resetMeasurement() {
+            measureCoords = [];
+            if (mapInstance) {
+                measurePointLayers.forEach((p) => mapInstance.removeLayer(p));
+                if (measureLineLayer) mapInstance.removeLayer(measureLineLayer);
+            }
+            measurePointLayers = [];
+            measureLineLayer = null;
+            const output = document.getElementById('measure-result-text');
+            if (output) output.textContent = 'انقر على نقطتين على الخريطة لحساب المسافة';
+        }
+
+        // =========================================================================
+        // التسعير التلقائي وإدارة الأراضي والملفات (JSON + localStorage)
+        // =========================================================================
+        function syncPricing(changedField) {
+            const area = parseFloat(document.getElementById('plot-area').value) || 0;
+            const sqmEl = document.getElementById('plot-price-sqm');
+            const totalEl = document.getElementById('plot-total-price');
+
+            const sqmPrice = parseFloat(sqmEl.value) || 0;
+            const totalPrice = parseFloat(totalEl.value) || 0;
+
+            if ((changedField === 'sqm' || changedField === 'area') && area > 0 && sqmPrice > 0) {
+                totalEl.value = Math.round(area * sqmPrice);
+            } else if (changedField === 'total' && area > 0 && totalPrice > 0) {
+                sqmEl.value = Math.round((totalPrice / area) * 100) / 100;
+            }
+        }
+
+        function loadPlotsFromStorage(fromExternal = false) {
+            try {
+                const raw = localStorage.getItem(STORAGE_PLOTS_KEY);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    plotsData = Array.isArray(parsed) ? parsed : [...SEED_PLOTS];
+                } else {
+                    plotsData = [...SEED_PLOTS];
+                    if (!isStreamView) {
+                        localStorage.setItem(STORAGE_PLOTS_KEY, JSON.stringify(plotsData));
+                    }
+                }
+            } catch (_) {
+                plotsData = [...SEED_PLOTS];
+            }
+
+            renderMapPlots();
+            renderFallbackCanvas();
+
+            if (!isStreamView) {
+                updateSummaryCards();
+                renderPlotList();
+                if (fromExternal) {
+                    notifyUser('تم تحديث سجل الأراضي من النافذة المتزامنة.', 'info');
+                }
+            }
+        }
+
+        function persistPlots() {
+            try {
+                localStorage.setItem(STORAGE_PLOTS_KEY, JSON.stringify(plotsData));
+            } catch (err) {
+                console.warn('Storage error:', err);
+            }
+            broadcastEvent({ type: 'PLOTS_UPDATED', at: Date.now() });
+        }
+
+        function handleSavePlot(event) {
+            event.preventDefault();
+            if (isStreamView) return;
+
+            const editId = document.getElementById('plot-edit-id').value.trim();
+            const title = document.getElementById('plot-title').value.trim();
+            const type = document.getElementById('plot-type').value;
+            const status = document.getElementById('plot-status').value;
+            const area = parseFloat(document.getElementById('plot-area').value) || 0;
+            const pricePerSqm = parseFloat(document.getElementById('plot-price-sqm').value) || 0;
+            const totalPrice = parseFloat(document.getElementById('plot-total-price').value) || (area > 0 && pricePerSqm > 0 ? Math.round(area * pricePerSqm) : 0);
+            const whatsapp = document.getElementById('plot-whatsapp').value.trim();
+            const notes = document.getElementById('plot-notes').value.trim();
+
+            const tags = [];
+            document.querySelectorAll('#plot-tags-group input[type="checkbox"]:checked').forEach((cb) => {
+                tags.push(cb.value);
+            });
+
+            if (!title || area <= 0) {
+                notifyUser('يرجى إدخال اسم القطعة ومساحة صحيحة.', 'error');
+                return;
+            }
+
+            let coords = draftVertices.map(([lat, lng]) => [lat, lng]);
+            if (coords.length < 3) {
+                const center = mapInstance ? mapInstance.getCenter() : L.latLng(DEFAULT_CENTER[0], DEFAULT_CENTER[1]);
+                const d = 0.00018;
+                coords = [
+                    [center.lat + d, center.lng - d],
+                    [center.lat + d, center.lng + d],
+                    [center.lat - d, center.lng + d],
+                    [center.lat - d, center.lng - d]
+                ];
+            }
+
+            const record = {
+                id: editId || `plot_${Date.now()}`,
+                title,
+                type,
+                status,
+                area,
+                pricePerSqm,
+                totalPrice,
+                tags,
+                whatsapp,
+                notes,
+                coordinates: coords
+            };
+
+            if (editId) {
+                const index = plotsData.findIndex((p) => p.id === editId);
+                if (index !== -1) plotsData[index] = record;
+                notifyUser('تم تحديث بيانات قطعة الأرض.', 'success');
+            } else {
+                plotsData.unshift(record);
+                notifyUser('تمت إضافة قطعة الأرض إلى الخريطة والسجل.', 'success');
+            }
+
+            if (drawingEnabled) finishPolygonDrawing();
+            persistPlots();
+            resetFormState();
+            updateSummaryCards();
+            renderMapPlots();
+            renderPlotList();
+            renderFallbackCanvas();
+            switchTab('list');
+            focusPlot(record.id);
+        }
+
+        function editPlot(plotId) {
+            if (isStreamView) return;
+            const plot = plotsData.find((p) => p.id === plotId);
+            if (!plot) return;
+
+            resetFormState();
+            document.getElementById('plot-edit-id').value = plot.id;
+            document.getElementById('plot-title').value = plot.title;
+            document.getElementById('plot-type').value = plot.type;
+            document.getElementById('plot-status').value = plot.status;
+            document.getElementById('plot-area').value = plot.area;
+            document.getElementById('plot-price-sqm').value = plot.pricePerSqm || '';
+            document.getElementById('plot-total-price').value = plot.totalPrice || '';
+            document.getElementById('plot-whatsapp').value = plot.whatsapp || '';
+            document.getElementById('plot-notes').value = plot.notes || '';
+
+            document.querySelectorAll('#plot-tags-group input[type="checkbox"]').forEach((cb) => {
+                cb.checked = Array.isArray(plot.tags) && plot.tags.includes(cb.value);
+            });
+
+            if (Array.isArray(plot.coordinates) && plot.coordinates.length >= 3) {
+                draftVertices = plot.coordinates.map(([lat, lng]) => [lat, lng]);
+                rebuildDraftLayer();
+            }
+
+            document.getElementById('form-tab-title').textContent = 'تعديل قطعة أرض';
+            document.getElementById('form-submit-label').textContent = 'حفظ التعديلات';
+            switchTab('form');
+            if (window.innerWidth < 768) toggleSidebar(true);
+        }
+
+        function deletePlot(plotId) {
+            if (isStreamView) return;
+            plotsData = plotsData.filter((p) => p.id !== plotId);
+            persistPlots();
+            updateSummaryCards();
+            renderMapPlots();
+            renderPlotList();
+            renderFallbackCanvas();
+            notifyUser('تم حذف قطعة الأرض.', 'info');
+        }
+
+        function renderMapPlots() {
+            if (!mapInstance || !plotsLayerGroup) return;
+            plotsLayerGroup.clearLayers();
+
+            plotsData.forEach((plot) => {
+                if (!Array.isArray(plot.coordinates) || plot.coordinates.length < 3) return;
+                const typeCfg = PLOT_TYPES[plot.type] || PLOT_TYPES.residential;
+                const statusCfg = PLOT_STATUSES[plot.status] || PLOT_STATUSES.for_sale;
+
+                const poly = L.polygon(plot.coordinates, {
+                    color: typeCfg.color,
+                    fillColor: typeCfg.color,
+                    fillOpacity: plot.status === 'sold' ? 0.14 : 0.3,
+                    weight: 2.5,
+                    dashArray: plot.status === 'sold' ? '5, 5' : null
+                });
+
+                const badgeText = plot.totalPrice > 0
+                    ? `$${formatCompact(plot.totalPrice)}`
+                    : `${Number(plot.area).toLocaleString()} م²`;
+
+                poly.bindTooltip(badgeText, {
+                    permanent: true,
+                    direction: 'center',
+                    className: 'plot-price-label'
+                });
+
+                const donum = (Number(plot.area) / 2500).toFixed(2);
+                const tagsHtml = Array.isArray(plot.tags) && plot.tags.length > 0
+                    ? `<div class="flex flex-wrap gap-1 my-2">${plot.tags.map((t) => `<span class="text-[10px] px-2 py-0.5 rounded bg-surface text-gold-300 border border-slate-700">${escapeHtml(t)}</span>`).join('')}</div>`
+                    : '';
+
+                const cleanPhone = (plot.whatsapp || '').replace(/[^0-9]/g, '');
+                const waBtn = cleanPhone
+                    ? `<a href="https://wa.me/${cleanPhone}?text=${encodeURIComponent('مرحباً، أستفسر عن القطعة: ' + plot.title)}" target="_blank" rel="noopener" class="flex-1 bg-gold-500 hover:bg-gold-400 text-canvas font-extrabold text-xs py-1.5 px-2.5 rounded-lg text-center flex items-center justify-center gap-1"><i class="fab fa-whatsapp"></i> واتساب</a>`
+                    : '';
+
+                const editDeleteHtml = isStreamView ? '' : `
+                    <button type="button" onclick="editPlot('${plot.id}')" class="bg-surface hover:bg-slate-700 text-gold-400 border border-slate-700 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer" title="تعديل"><i class="fas fa-edit"></i></button>
+                    <button type="button" onclick="deletePlot('${plot.id}')" class="bg-surface hover:bg-rose-950 text-rose-400 border border-slate-700 text-xs px-2.5 py-1.5 rounded-lg cursor-pointer" title="حذف"><i class="fas fa-trash"></i></button>
+                `;
+
+                const popupContent = `
+                    <div class="min-w-[240px] max-w-[280px]">
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${typeCfg.badge}">${typeCfg.label}</span>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${statusCfg.style}">${statusCfg.label}</span>
+                        </div>
+                        <h3 class="font-extrabold text-sm text-white mb-2">${escapeHtml(plot.title)}</h3>
+                        <div class="grid grid-cols-2 gap-1.5 bg-canvas border border-slate-800 rounded-lg p-2 text-xs mb-2">
+                            <div>
+                                <span class="text-[10px] text-slate-400 block">المساحة</span>
+                                <span class="font-bold text-gold-400">${Number(plot.area).toLocaleString()} م²</span>
+                                <span class="text-[10px] text-slate-400 block">(${donum} دونم)</span>
+                            </div>
+                            <div>
+                                <span class="text-[10px] text-slate-400 block">السعر</span>
+                                <span class="font-bold text-slate-100">${plot.totalPrice > 0 ? '$' + Number(plot.totalPrice).toLocaleString() : 'حسب الطلب'}</span>
+                                ${plot.pricePerSqm > 0 ? `<span class="text-[10px] text-slate-400 block">($${Number(plot.pricePerSqm).toLocaleString()}/م²)</span>` : ''}
+                            </div>
+                        </div>
+                        ${tagsHtml}
+                        ${plot.notes ? `<p class="text-[11px] text-slate-300 bg-surface/80 rounded-lg p-2 mb-2">${escapeHtml(plot.notes)}</p>` : ''}
+                        <div class="flex items-center gap-1.5 pt-2 border-t border-slate-800">
+                            ${waBtn}
+                            ${editDeleteHtml}
+                        </div>
+                    </div>
+                `;
+
+                poly.bindPopup(popupContent);
+                poly.plotId = plot.id;
+
+                if (!isStreamView) {
+                    poly.on('click', () => {
+                        if (cameraSyncEnabled) {
+                            broadcastEvent({ type: 'FOCUS_PLOT', plotId: plot.id });
+                        }
+                    });
+                }
+
+                plotsLayerGroup.addLayer(poly);
+            });
+        }
+
+        function renderPlotList() {
+            if (isStreamView) return;
+            const container = document.getElementById('plots-list');
+            const kw = (document.getElementById('filter-text').value || '').trim().toLowerCase();
+            const typeFilter = document.getElementById('filter-type').value;
+            const statusFilter = document.getElementById('filter-status').value;
+
+            const filtered = plotsData.filter((plot) => {
+                const matchText = !kw
+                    || plot.title.toLowerCase().includes(kw)
+                    || (plot.notes && plot.notes.toLowerCase().includes(kw));
+                const matchType = typeFilter === 'all' || plot.type === typeFilter;
+                const matchStatus = statusFilter === 'all' || plot.status === statusFilter;
+                return matchText && matchType && matchStatus;
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="bg-surface/60 border border-dashed border-slate-700 rounded-lg p-6 text-center space-y-2">
+                        <p class="text-xs font-bold text-slate-400">لا توجد قطع مطابقة للتصفية الحالية</p>
+                        <button type="button" onclick="startNewPlotDrawing()" class="bg-gold-500 text-canvas font-extrabold text-xs px-3 py-1.5 rounded-lg cursor-pointer">
+                            + إضافة قطعة أرض
+                        </button>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = filtered.map((plot) => {
+                const typeCfg = PLOT_TYPES[plot.type] || PLOT_TYPES.residential;
+                const statusCfg = PLOT_STATUSES[plot.status] || PLOT_STATUSES.for_sale;
+                const donum = (Number(plot.area) / 2500).toFixed(2);
+
+                return `
+                    <div onclick="focusPlot('${plot.id}')" class="bg-surface hover:bg-slate-800/90 border border-slate-800 hover:border-gold-500/50 rounded-lg p-3 transition cursor-pointer">
+                        <div class="flex items-center justify-between gap-2 mb-1.5">
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${typeCfg.badge}">${typeCfg.label}</span>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${statusCfg.style}">${statusCfg.label}</span>
+                        </div>
+                        <h3 class="text-xs font-extrabold text-white mb-2 leading-snug">${escapeHtml(plot.title)}</h3>
+                        <div class="grid grid-cols-2 gap-2 bg-canvas border border-slate-800/90 rounded-lg p-2 text-[11px] mb-2">
+                            <div>
+                                <span class="text-[10px] text-slate-400 block">المساحة</span>
+                                <span class="font-bold text-gold-400">${Number(plot.area).toLocaleString()} م²</span>
+                                <span class="text-[10px] text-slate-400">(${donum} دونم)</span>
+                            </div>
+                            <div class="text-left">
+                                <span class="text-[10px] text-slate-400 block">السعر الإجمالي</span>
+                                <span class="font-bold text-slate-100">${plot.totalPrice > 0 ? '$' + Number(plot.totalPrice).toLocaleString() : 'غير محدد'}</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center justify-between pt-1.5 border-t border-slate-800 text-[11px]">
+                            <span class="text-gold-400 font-bold flex items-center gap-1">
+                                <i class="fas fa-crosshairs text-[10px]"></i> انتقال وعرض البطاقة
+                            </span>
+                            <div class="flex items-center gap-1" onclick="event.stopPropagation()">
+                                <button type="button" onclick="editPlot('${plot.id}')" class="p-1.5 text-slate-400 hover:text-gold-400 rounded cursor-pointer" title="تعديل"><i class="fas fa-edit"></i></button>
+                                <button type="button" onclick="deletePlot('${plot.id}')" class="p-1.5 text-slate-400 hover:text-rose-400 rounded cursor-pointer" title="حذف"><i class="fas fa-trash"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function focusPlot(plotId, fromRemote = false) {
+            focusPlotOnMap(plotId, fromRemote);
+            if (!isStreamView && !fromRemote && cameraSyncEnabled) {
+                broadcastEvent({ type: 'FOCUS_PLOT', plotId });
+            }
+            if (!isStreamView && !fromRemote && window.innerWidth < 768) {
+                toggleSidebar(false);
+            }
+        }
+
+        function focusPlotOnMap(plotId, fromRemote = false) {
+            const plot = plotsData.find((p) => p.id === plotId);
+            if (!plot || !mapInstance || !Array.isArray(plot.coordinates) || plot.coordinates.length < 3) return;
+
+            if (fromRemote) applyingRemoteMotion = true;
+            const bounds = L.latLngBounds(plot.coordinates);
+            mapInstance.flyToBounds(bounds, { padding: [70, 70], maxZoom: 18, duration: 1.0 });
+
+            if (plotsLayerGroup) {
+                plotsLayerGroup.eachLayer((layer) => {
+                    if (layer.plotId === plotId) {
+                        setTimeout(() => layer.openPopup(), 1050);
+                    }
+                });
+            }
+
+            if (fromRemote) {
+                setTimeout(() => { applyingRemoteMotion = false; }, 1100);
+            }
+        }
+
+        function updateSummaryCards() {
+            const count = plotsData.length;
+            const totalArea = plotsData.reduce((acc, p) => acc + (Number(p.area) || 0), 0);
+            const priced = plotsData.filter((p) => Number(p.pricePerSqm) > 0);
+            const avgSqm = priced.length > 0
+                ? priced.reduce((acc, p) => acc + Number(p.pricePerSqm), 0) / priced.length
+                : 0;
+
+            document.getElementById('summary-count').textContent = count.toLocaleString();
+            document.getElementById('summary-area').textContent = `${Math.round(totalArea).toLocaleString()} م²`;
+            document.getElementById('summary-avg-sqm').textContent = `$${Math.round(avgSqm).toLocaleString()}`;
+        }
+
+        function exportPlotsJSON() {
+            if (isStreamView) return;
+            const payload = JSON.stringify(plotsData, null, 2);
+            const blob = new Blob([payload], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `aqar_map_plots_${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            URL.revokeObjectURL(url);
+            notifyUser('تم تصدير ملف الأراضي بصيغة JSON.', 'success');
+        }
+
+        function importPlotsJSON(event) {
+            if (isStreamView) return;
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const parsed = JSON.parse(e.target.result);
+                    if (!Array.isArray(parsed)) {
+                        notifyUser('ملف JSON يجب أن يحتوي على قائمة قطع أراضٍ.', 'error');
+                        return;
+                    }
+                    plotsData = parsed;
+                    persistPlots();
+                    updateSummaryCards();
+                    renderMapPlots();
+                    renderPlotList();
+                    renderFallbackCanvas();
+                    notifyUser(`تم استيراد ${parsed.length} قطعة أرض بنجاح.`, 'success');
+                } catch (_) {
+                    notifyUser('تعذر قراءة ملف JSON.', 'error');
+                }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        }
+
+        function restoreDefaultPlots() {
+            if (isStreamView) return;
+            plotsData = [...SEED_PLOTS];
+            persistPlots();
+            updateSummaryCards();
+            renderMapPlots();
+            renderPlotList();
+            renderFallbackCanvas();
+            notifyUser('تمت استعادة قطع الأراضي الافتراضية.', 'info');
+        }
+
+        // =========================================================================
+        // البحث الجغرافي والموقع الحالي وأدوات الواجهة
+        // =========================================================================
+        async function searchPlace() {
+            if (isStreamView) return;
+            const input = document.getElementById('place-search-input');
+            const box = document.getElementById('place-search-results');
+            const query = (input.value || '').trim();
+            if (!query) return;
+
+            box.classList.remove('hidden');
+            box.innerHTML = '<div class="p-2.5 text-center text-slate-400">جاري البحث...</div>';
+
+            try {
+                const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&accept-language=ar&limit=5`);
+                const items = await response.json();
+                if (!Array.isArray(items) || items.length === 0) {
+                    box.innerHTML = '<div class="p-2.5 text-center text-slate-400">لم يتم العثور على نتائج</div>';
+                    return;
+                }
+                box.innerHTML = items.map((item) => `
+                    <div onclick="goToCoord(${parseFloat(item.lat)}, ${parseFloat(item.lon)})" class="p-2 hover:bg-surface cursor-pointer text-slate-200 leading-snug">
+                        <i class="fas fa-map-marker-alt text-gold-400 ml-1"></i>${escapeHtml(item.display_name)}
+                    </div>
+                `).join('');
+            } catch (_) {
+                box.innerHTML = '<div class="p-2.5 text-center text-rose-400">تعذر الوصول إلى خدمة البحث حالياً</div>';
+            }
+        }
+
+        function goToCoord(lat, lng) {
+            const box = document.getElementById('place-search-results');
+            if (box) box.classList.add('hidden');
+            if (mapInstance) {
+                mapInstance.flyTo([lat, lng], 16, { duration: 1.1 });
+            }
+            if (window.innerWidth < 768) toggleSidebar(false);
+        }
+
+        function locateCurrentPosition() {
+            if (isStreamView) return;
+            if (!navigator.geolocation) {
+                notifyUser('المتصفح لا يدعم تحديد الموقع الجغرافي.', 'error');
+                return;
+            }
+            notifyUser('جاري تحديد موقعك الحالي...', 'info');
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    const { latitude, longitude } = pos.coords;
+                    if (mapInstance) {
+                        mapInstance.flyTo([latitude, longitude], 17, { duration: 1.1 });
+                        if (gpsMarker) mapInstance.removeLayer(gpsMarker);
+                        gpsMarker = L.circleMarker([latitude, longitude], {
+                            radius: 8,
+                            color: '#ffffff',
+                            fillColor: '#f59e0b',
+                            fillOpacity: 1,
+                            weight: 2.5
+                        }).addTo(mapInstance).bindPopup('<span class="text-xs font-bold text-gold-400">موقعك الحالي</span>').openPopup();
+                    }
+                },
+                () => notifyUser('تعذر الحصول على الموقع؛ يرجى السماح بصلاحية الموقع.', 'error'),
+                { enableHighAccuracy: true }
+            );
+        }
+
+        function toggleSidebar(open) {
+            const sidebar = document.getElementById('control-sidebar');
+            if (!sidebar) return;
+            if (open === true) {
+                sidebar.classList.remove('translate-x-full');
+            } else if (open === false) {
+                sidebar.classList.add('translate-x-full');
+            } else {
+                sidebar.classList.toggle('translate-x-full');
+            }
+        }
+
+        function switchTab(tabName) {
+            const btnList = document.getElementById('tab-btn-list');
+            const btnForm = document.getElementById('tab-btn-form');
+            const panelList = document.getElementById('tab-panel-list');
+            const panelForm = document.getElementById('tab-panel-form');
+
+            if (tabName === 'form') {
+                btnForm.className = 'py-3 text-gold-400 border-b-2 border-gold-500 bg-panel flex items-center justify-center gap-1.5 cursor-pointer';
+                btnList.className = 'py-3 text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer';
+                panelForm.classList.remove('hidden');
+                panelList.classList.add('hidden');
+            } else {
+                btnList.className = 'py-3 text-gold-400 border-b-2 border-gold-500 bg-panel flex items-center justify-center gap-1.5 cursor-pointer';
+                btnForm.className = 'py-3 text-slate-400 hover:text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer';
+                panelList.classList.remove('hidden');
+                panelForm.classList.add('hidden');
+            }
+        }
+
+        function resetFormState() {
+            const form = document.getElementById('plot-form');
+            if (form) form.reset();
+            document.getElementById('plot-edit-id').value = '';
+            document.getElementById('form-tab-title').textContent = 'إضافة / رسم أرض';
+            document.getElementById('form-submit-label').textContent = 'حفظ القطعة';
+            clearDraftPolygon();
+        }
+
+        function formatCompact(num) {
+            if (num >= 1000000) return `${(num / 1000000).toFixed(2)}M`;
+            if (num >= 1000) return `${Math.round(num / 1000)}K`;
+            return String(num);
+        }
+
+        function notifyUser(message, level = 'info') {
+            if (isStreamView) return;
+            const stack = document.getElementById('toast-stack');
+            if (!stack) return;
+
+            const palette = {
+                success: 'bg-panel border-gold-500 text-gold-300',
+                error: 'bg-panel border-rose-500 text-rose-300',
+                info: 'bg-panel border-slate-600 text-slate-200'
+            };
+
+            const toast = document.createElement('div');
+            toast.className = `${palette[level] || palette.info} border rounded-lg px-3.5 py-2.5 text-xs font-bold flex items-center gap-2`;
+            toast.innerHTML = `<i class="fas fa-info-circle text-gold-400"></i><span>${escapeHtml(message)}</span>`;
+            stack.appendChild(toast);
+
+            setTimeout(() => {
+                toast.remove();
+            }, 3000);
+        }
+
+        function escapeHtml(value) {
+            return String(value || '').replace(/[&<>"']/g, (ch) => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            }[ch]));
+        }
+    </script>
+</body>
+</html>
